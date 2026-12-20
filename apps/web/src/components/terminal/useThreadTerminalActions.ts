@@ -151,7 +151,10 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
           input: { threadId, terminalId, data: chunk, ...framing },
         });
         if (framing?.plainWrite === "abort" && isLegacyPlainWriteAbort(result)) return true;
-        results.push(result);
+        const phase = framing?.plainWrite ?? framing?.bracketedPaste;
+        if (phase === undefined || phase === "end" || result._tag === "Failure") {
+          results.push(result);
+        }
         return result._tag === "Success";
       },
       undefined,
@@ -159,7 +162,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         if (results.length === 0) onBlocked();
       },
     );
-    return results.find((result) => result._tag === "Failure") ?? results.at(-1) ?? null;
+    return results[0] ?? null;
   };
 
   return {
