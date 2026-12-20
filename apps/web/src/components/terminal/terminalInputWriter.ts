@@ -40,14 +40,14 @@ export function createTerminalInputWriter(onIdle = () => {}) {
     interrupted: () => void,
     generation: number,
   ) => {
+    const cancelled = () => generation !== interrupts;
     if (closeInterruptedPaste !== null && !(await closePaste())) {
-      interrupted();
+      if (!cancelled()) interrupted();
       return;
     }
     const split = chunks.length > 1;
     const bracketed = split && data.startsWith("\x1b[200~") && data.endsWith("\x1b[201~");
     let opened = false;
-    const cancelled = () => generation !== interrupts;
     try {
       for (const [index, chunk] of chunks.entries()) {
         if (cancelled()) return;
