@@ -78,7 +78,8 @@ import {
 } from "@t3tools/contracts";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import { ArrowUpLeftIcon, ChevronDownIcon, PlusIcon } from "lucide-react";
+import { contextMenuSourceOf } from "../contextMenuSource";
+import { ArrowUpLeftIcon, ChevronDownIcon, EllipsisIcon, PlusIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -637,14 +638,14 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
   } = shelves;
+  const folderExpanded = (keys: readonly string[]) =>
+    keys.some((key) => projectExpandedById[key] !== undefined) &&
+    resolveProjectExpanded(projectExpandedById, keys);
   const projectFolders =
     folderGroups === null
       ? null
       : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
-          const collapsed = !resolveProjectExpanded(
-            projectExpandedById,
-            sidebarFolderExpansionKeys(folder.group),
-          );
+          const collapsed = !folderExpanded(sidebarFolderExpansionKeys(folder.group));
           const showAll = !collapsed && showAllFolderKeys.has(folder.group.projectKey);
           // A closed folder previews nothing; either way the open thread stays listed.
           const previewCount = collapsed ? 0 : PROJECT_FOLDER_PREVIEW_COUNT;
@@ -716,7 +717,7 @@ function useSidebarThreads(input: {
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
-      setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
+      setProjectExpanded(keys, !folderExpanded(keys));
     },
     toggleProjectFolderShowAll: (projectKey: string) =>
       setShowAllFolderKeys((current) => {
@@ -1100,6 +1101,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
     },
   });
+  const [moreProjects, setMoreProjects] = useState(false);
+  const [moreRecents, setMoreRecents] = useState(false);
+  const [showRecents, setShowRecents] = useLocalStorage("quiet.showRecents.v1", true, Schema.Boolean);
+  const [showProjects, setShowProjects] = useLocalStorage(
+    "quiet.showProjects.v1",
+    true,
+    Schema.Boolean,
+  );
   const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
   const manualProjectOrder = useClientSettings(
     (settings) => settings.sidebarProjectSortOrder === "manual",
@@ -1505,7 +1514,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         : scopedProjectGroups
       : null,
     keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+      scopedProjectGroups.length > 0 || !group.archived,
   });
 
   const setThreadGroups = useSetThreadGroups();
@@ -4287,7 +4296,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
-                        for (const folder of projectFolders) {
+                        const section = (label: string, open: boolean, action: () => void) => (
+                          <li key={label} className="list-none pt-4 pb-1">
+                            <button type="button" aria-expanded={open} onClick={action}
+                              className="group flex w-full items-center gap-2 rounded-lg px-3 py-1 text-left text-sm font-medium text-sidebar-muted-foreground hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+                              {label}<ChevronDownIcon className={cn("size-3.5 opacity-50", !open && "-rotate-90")} />
+                            </button>
+                          </li>);
+                        const more = (key: string, expanded: boolean, action: () => void) => (
+                          <li key={key} className="list-none"><button type="button" aria-expanded={expanded} onClick={action}
+                            aria-label={(expanded ? "Show fewer " : "Show more ") + (key === "more-projects" ? "projects" : "recent chats")}
+                            className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover"><ChevronDownIcon aria-hidden className={cn("size-3.5",expanded && "rotate-180")}/>{expanded ? "Show less" : "Show more"}</button></li>);
+                        items.push(section("Projects",showProjects,()=>setShowProjects(!showProjects)));
+                        const visibleFolders = moreProjects ? projectFolders : projectFolders.slice(0,5);
+                        if(showProjects) for (const folder of visibleFolders) {
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);
                           const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
                           items.push(
@@ -4304,6 +4326,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );
+                          if (!folder.collapsed && !folder.threads.length && !folder.hiddenThreads.length) {
+                            items.push(<li key={folderRow+":empty"} className="list-none py-1 pl-10 text-sm text-sidebar-muted-foreground">No active chats</li>);
+                          }
                           for (const thread of folder.threads) {
                             items.push(renderThreadRow(thread, "active", folderRow));
                           }
@@ -4340,10 +4365,55 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             );
                           }
                         }
+                        if(showProjects && projectFolders.length>5) items.push(more("more-projects",moreProjects,()=>setMoreProjects(!moreProjects)));
+                        items.push(section("Recents",showRecents,()=>setShowRecents(!showRecents)));
+                        if(showRecents){
+                          const recent = [...activeThreads, ...workingThreads]
+                            .sort((a,b)=> Date.parse(b.latestUserMessageAt ?? b.createdAt)-Date.parse(a.latestUserMessageAt ?? a.createdAt));
+                          for(const thread of recent.slice(0,moreRecents ? recent.length : 15)){
+                            const key = threadShellKey(thread);
+                            const current = key === routeRowThreadKey;
+                            const ref = scopeThreadRef(thread.environmentId, thread.id);
+                            const projectName = searchProjectTitleOf(thread);
+                            const title = thread.title.trim() || "New chat";
+                            const description = [title, projectName].filter(Boolean).join(" · ");
+                            const busy = thread.latestRun?.status === "running" || thread.remoteWorking;
+                            const openMenu = (event: ReactMouseEvent<HTMLElement>) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              const bounds = event.currentTarget.getBoundingClientRect();
+                              handleSearchResultContextMenu(ref,
+                                event.type === "contextmenu" && event.clientX
+                                  ? {x:event.clientX, y:event.clientY}
+                                  : {x:bounds.right, y:bounds.bottom},
+                                contextMenuSourceOf(event));
+                            };
+                            items.push(<li key={"recent:"+key} onContextMenu={openMenu}
+                              className={cn("group/recent flex min-w-0 list-none items-center rounded-xl hover:bg-sidebar-row-hover",current && "bg-sidebar-row-active")}>
+                              <button type="button" aria-current={current ? "page" : undefined}
+                                title={description} data-sidebar-row={"recent:"+key}
+                                aria-label={description}
+                                onClick={()=>void navigateToThread(ref)}
+                                className={cn("flex h-8 min-w-0 flex-1 items-center gap-2 rounded-xl pl-3 text-left text-sm text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",current && "font-medium")}>
+                                <span className="truncate" dir="auto">{title}</span>
+                                {busy && <span role="img" aria-label="Working" className="ml-auto size-1.5 shrink-0 rounded-full bg-primary"/>}
+                              </button>
+                              <button type="button" aria-label={"Actions for "+title} aria-haspopup="menu"
+                                onClick={openMenu} className="mr-1 grid size-7 shrink-0 place-items-center rounded-lg text-sidebar-muted-foreground opacity-0 hover:bg-sidebar-row-active hover:text-sidebar-foreground group-hover/recent:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100">
+                                <EllipsisIcon aria-hidden className="size-4"/>
+                              </button>
+                            </li>);
+                          }
+                          if(!recent.length) items.push(<li key="empty-recents" className="list-none px-3 text-sm opacity-60">No recent chats</li>);
+                          if(recent.length>15) items.push(more("more-recents",moreRecents,()=>setMoreRecents(!moreRecents)));
+                        }
                         continue;
                       }
                       switch (item.marker) {
                         case "pinned-header":
+                          if(projectFolders !== null && pinnedThreads.length && from === null) {
+                            items.push(<li key="quiet-pinned" className="list-none px-3 pt-2 pb-1 text-sm font-medium text-sidebar-muted-foreground">{gt({ context: "sidebar section" })`Pinned`}</li>);
+                          }
                           items.push(
                             <SidebarDragBoundary
                               key="pinned-header"
