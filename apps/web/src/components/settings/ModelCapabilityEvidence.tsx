@@ -4,6 +4,8 @@ import { useProjectFileQuery } from "../files/projectFilesQueryState";
 
 // This is the same local file the orchestrator reads; never bundle personal profiles into the app.
 const RESEARCH_PATH = "~/.codex/skills/t3-orchestrator/references/favourites.json";
+const ARENA_PATH = "~/.codex/skills/t3-orchestrator/references/arena-rankings.json";
+
 type RecordData = {
   provider: string;
   model: string;
@@ -53,6 +55,43 @@ export function parseCapabilityEvidence(text: string, provider: string): RecordD
   }
 }
 
+type ArenaResult = { category: string; name: string; rank: number; date: string };
+export function arenaMatches(text: string, model: string): ArenaResult[] {
+  try {
+    const data = JSON.parse(text);
+    const key = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const target = key(model.split("/").at(-1) ?? model);
+    if (!target || ["default", "auto"].includes(target)) return [];
+    return Object.entries(data.categories ?? {}).flatMap(([category, rows]) =>
+      Array.isArray(rows)
+        ? rows.flatMap((row): ArenaResult[] => {
+            if (!row || typeof row.model_name !== "string" || typeof row.rank !== "number")
+              return [];
+            const base = row.model_name.replace(
+              /\s*\((?:minimal|low|medium|high|xhigh|max|ultra)\)\s*$/i,
+              "",
+            );
+            return key(base) === target
+              ? [
+                  {
+                    category,
+                    name: row.model_name,
+                    rank: row.rank,
+                    date:
+                      typeof row.leaderboard_publish_date === "string"
+                        ? row.leaderboard_publish_date
+                        : "unknown",
+                  },
+                ]
+              : [];
+          })
+        : [],
+    );
+  } catch {
+    return [];
+  }
+}
+
 export function ModelCapabilityEvidence({
   environmentId,
   instanceId,
@@ -61,6 +100,7 @@ export function ModelCapabilityEvidence({
   instanceId: ProviderInstanceId;
 }) {
   const file = useProjectFileQuery(environmentId, "/", RESEARCH_PATH);
+  const arena = useProjectFileQuery(environmentId, "/", ARENA_PATH);
   const [filter, setFilter] = useState("");
   const entries = useMemo(
     () => parseCapabilityEvidence(file.data?.contents ?? "", instanceId),
@@ -86,7 +126,14 @@ export function ModelCapabilityEvidence({
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         />
-        <button type="button" className="underline" onClick={file.refresh}>
+        <button
+          type="button"
+          className="underline"
+          onClick={() => {
+            file.refresh();
+            arena.refresh();
+          }}
+        >
           Refresh research
         </button>
         <a
@@ -109,6 +156,9 @@ export function ModelCapabilityEvidence({
       ) : (
         <div className="divide-y divide-border">
           {filtered.map((entry) => {
+            const matches = arena.data?.truncated
+              ? []
+              : arenaMatches(arena.data?.contents ?? "", entry.model);
             const research = entry.research;
             const analysis = research?.analysis;
             const sources = Array.isArray(research?.sources)
@@ -133,6 +183,21 @@ export function ModelCapabilityEvidence({
                   </p>
                   <p>
                     <strong>Benchmark:</strong> {analysis?.benchmark || "Unverified"}
+                  </p>
+                  <p>
+                    <strong>Arena:</strong>{" "}
+                    {matches.length
+                      ? matches
+                          .map(
+                            (match) =>
+                              `${match.category} #${match.rank} (${match.name}; ${match.date})`,
+                          )
+                          .join(" · ")
+                      : "No matching published result in snapshot"}
+                  </p>
+                  <p className="text-muted-foreground">
+                    Arena results describe the named model and effort, not verification of this
+                    provider route. Snapshot contains the first 100 dataset rows per category.
                   </p>
                   <p>
                     <strong>Checked:</strong> {research?.checked || "Unknown"}

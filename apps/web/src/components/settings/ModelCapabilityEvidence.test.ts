@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCapabilityEvidence } from "./ModelCapabilityEvidence";
+import { arenaMatches, parseCapabilityEvidence } from "./ModelCapabilityEvidence";
 
 describe("model capability research", () => {
   it("matches the exact provider and keeps the exact model ID", () => {
@@ -32,5 +32,20 @@ describe("model capability research", () => {
         "pi",
       )[0]?.research?.analysis?.best_for,
     ).toBeUndefined();
+  });
+});
+
+describe("Arena matching", () => {
+  it("shows the tested effort and does not match a different variant", () => {
+    const data = JSON.stringify({
+      categories: {
+        agent: [
+          { model_name: "GPT-6.3 Astra (Max)", rank: 2, leaderboard_publish_date: "2026-12-22" },
+        ],
+      },
+    });
+    expect(arenaMatches(data, "gpt-6.3-astra")[0]?.name).toBe("GPT-6.3 Astra (Max)");
+    expect(arenaMatches(data, "gpt-6.3-astra-mini")).toEqual([]);
+    expect(arenaMatches(data, "default")).toEqual([]);
   });
 });
