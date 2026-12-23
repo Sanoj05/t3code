@@ -64,6 +64,7 @@ import {
   seedRowsDraft,
 } from "./ProviderSettingsForm";
 import { ProviderModelsSection } from "./ProviderModelsSection";
+import { ModelCapabilityEvidence } from "./ModelCapabilityEvidence";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
@@ -1588,6 +1589,9 @@ export function ProviderInstanceCard({
                 across connected devices.
               </T>
             </p>
+            {environmentId !== undefined && (
+              <ModelCapabilityEvidence environmentId={environmentId} instanceId={instanceId} />
+            )}
             <ProviderModelsSection
               canManageCustomModels={!readOnly}
               canWritePreferences={canWriteSettings}
